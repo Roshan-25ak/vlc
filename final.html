@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>VLC‑Style Web Player</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<style>
+  body {
+    margin: 0;
+    background: #000;
+    color: #fff;
+    font-family: Arial, Helvetica, sans-serif;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+  }
+
+  #player {
+    width: 95%;
+    max-width: 1100px;
+    background: #121212;
+    border-radius: 12px;
+    overflow: hidden;
+  }
+
+  video {
+    width: 100%;
+    background: black;
+  }
+
+  #controls, #menus {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px;
+    background: #1e1e1e;
+    flex-wrap: wrap;
+  }
+
+  button, label, select {
+    background: #262626;
+    color: white;
+    border: none;
+    padding: 6px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+
+  input[type="range"] {
+    flex: 1;
+  }
+
+  input[type="file"] {
+    display: none;
+  }
+
+  #time {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+</style>
+</head>
+
+<body>
+
+<div id="player">
+  <video id="video"></video>
+
+  <!-- CONTROLS -->
+  <div id="controls">
+    <button id="rewind">⏪</button>
+    <button id="play">▶</button>
+    <button id="forward">⏩</button>
+
+    <input id="seek" type="range" min="0" value="0">
+    <span id="time">00:00 / 00:00</span>
+
+    <input id="volume" type="range" min="0" max="1" step="0.05" value="1">
+    <button id="fullscreen">⛶</button>
+  </div>
+
+  <!-- MENUS -->
+  <div id="menus">
+    <label>
+      Open Video
+      <input id="videoInput" type="file" accept="video/*">
+    </label>
+
+    <label>
+      Load Subtitles
+      <input id="subtitleInput" type="file" accept=".vtt,.srt">
+    </label>
+
+    <select id="subtitleSelect">
+      <option value="-1">Subtitles OFF</option>
+    </select>
+
+    <select id="audioSelect"></select>
+  </div>
+</div>
+
+<script>
+const video = document.getElementById("video");
+const playBtn = document.getElementById("play");
+const rewindBtn = document.getElementById("rewind");
+const forwardBtn = document.getElementById("forward");
+const seek = document.getElementById("seek");
+const volume = document.getElementById("volume");
+const time = document.getElementById("time");
+const fullscreenBtn = document.getElementById("fullscreen");
+const videoInput = document.getElementById("videoInput");
+const subtitleInput = document.getElementById("subtitleInput");
+const subtitleSelect = document.getElementById("subtitleSelect");
+const audioSelect = document.getElementById("audioSelect");
+
+const SEEK_STEP = 10;
+
+/* PLAY / PAUSE */
+playBtn.onclick = () => video.paused ? video.play() : video.pause();
+video.onplay = () => playBtn.textContent = "❚❚";
+video.onpause = () => playBtn.textContent = "▶";
+
+/* REWIND / FORWARD */
+rewindBtn.onclick = () => video.currentTime = Math.max(0, video.currentTime - SEEK_STEP);
+forwardBtn.onclick = () => video.currentTime = Math.min(video.duration, video.currentTime + SEEK_STEP);
+
+/* SEEK BAR */
+video.ontimeupdate = () => {
+  seek.value = video.currentTime;
+  time.textContent = format(video.currentTime) + " / " + format(video.duration);
+};
+video.onloadedmetadata = () => seek.max = video.duration;
+seek.oninput = () => video.currentTime = seek.value;
+
+/* VOLUME */
+volume.oninput = () => video.volume = volume.value;
+
+/* FULLSCREEN */
+fullscreenBtn.onclick = () => {
+  document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen();
+};
+
+/* LOAD VIDEO */
+videoInput.onchange = e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  video.src = URL.createObjectURL(file);
+  video.load();
+};
+
+/* LOAD SUBTITLES (SRT → VTT conversion) */
+subtitleInput.onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  let text = await file.text();
+  if (file.name.toLowerCase().endsWith(".srt")) {
+    text = srtToVtt(text);
+  }
+
+  const blob = new Blob([text], { type: "text/vtt" });
+  const url = URL.createObjectURL(blob);
+
+  const track = document.createElement("track");
+  track.kind = "subtitles";
+  track.label = file.name;
+  track.src = url;
+
+  video.appendChild(track);
+  updateSubtitleMenu();
+};
+
+/* SUBTITLE MENU */
+function updateSubtitleMenu() {
+  subtitleSelect.innerHTML = '<option value="-1">Subtitles OFF</option>';
+
+  for (let i = 0; i < video.textTracks.length; i++) {
+    const t = video.textTracks[i];
+    t.mode = "hidden";
+
+    const opt = document.createElement("option");
+    opt.value = i;
+    opt.textContent = t.label || `Subtitle ${i + 1}`;
+    subtitleSelect.appendChild(opt);
+  }
+}
+
+subtitleSelect.onchange = () => {
+  for (let i = 0; i < video.textTracks.length; i++) {
+    video.textTracks[i].mode = "hidden";
+  }
+  if (subtitleSelect.value >= 0) {
+    video.textTracks[subtitleSelect.value].mode = "showing";
+  }
+};
+
+/* AUDIO TRACKS */
+video.onloadeddata = () => {
+  updateSubtitleMenu();
+  loadAudioTracks();
+};
+
+function loadAudioTracks() {
+  audioSelect.innerHTML = "";
+  if (!video.audioTracks) return;
+
+  [...video.audioTracks].forEach((t, i) => {
+    const opt = document.createElement("option");
+    opt.value = i;
+    opt.textContent = `Audio ${i + 1}`;
+    audioSelect.appendChild(opt);
+    t.enabled = i === 0;
+  });
+}
+
+audioSelect.onchange = () => {
+  [...video.audioTracks].forEach((t, i) => {
+    t.enabled = i == audioSelect.value;
+  });
+};
+
+/* KEYBOARD CONTROLS */
+document.addEventListener("keydown", e => {
+  if (["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"," "].includes(e.key)) {
+    e.preventDefault();
+  }
+
+  switch (e.key) {
+    case " ":
+      video.paused ? video.play() : video.pause();
+      break;
+    case "ArrowLeft":
+      video.currentTime -= 5;
+      break;
+    case "ArrowRight":
+      video.currentTime += 5;
+      break;
+    case "ArrowUp":
+      video.volume = Math.min(1, video.volume + 0.05);
+      volume.value = video.volume;
+      break;
+    case "ArrowDown":
+      video.volume = Math.max(0, video.volume - 0.05);
+      volume.value = video.volume;
+      break;
+    case "f":
+    case "F":
+      document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen();
+      break;
+  }
+});
+
+/* HELPERS */
+function format(sec) {
+  if (!sec) return "00:00";
+  const m = String(Math.floor(sec / 60)).padStart(2,"0");
+  const s = String(Math.floor(sec % 60)).padStart(2,"0");
+  return `${m}:${s}`;
+}
+
+function srtToVtt(srt) {
+  return "WEBVTT\n\n" +
+    srt.replace(/\r+/g, "")
+       .replace(/^\d+\n/gm, "")
+       .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2");
+}
+</script>
+
+</body>
+</html>
